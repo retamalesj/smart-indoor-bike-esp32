@@ -8,29 +8,26 @@ from mc38_sensor import Mc38Sensor
 
 ENABLE_BLE = True
 
-sensors = [Mc38Sensor(pin=18, name="mc38")]
+sensors = [Mc38Sensor(pin=18, name="mc38", pulse_level=0)]
 
 for sensor in sensors:
     sensor.start()
-
-states = {sensor.name: sensor.value() for sensor in sensors}
 
 ble = None
 if ENABLE_BLE:
     ble = BleService()
     ble.start()
     for sensor in sensors:
-        ble.send_message(f"{sensor.name}={states[sensor.name]}")
-    print(f"BLE activo: {ble.name}. Estados iniciales: {states}")
+        ble.send_message(f"{sensor.name}=0")
+    print(f"BLE activo: {ble.name}")
 else:
-    print(f"Bluetooth desactivado. Estados iniciales: {states}")
+    print("Bluetooth desactivado")
 
 while True:
     for sensor in sensors:
-        new_state = sensor.poll()
-        if new_state is not None and new_state != states[sensor.name]:
-            states[sensor.name] = new_state
-            message = f"{sensor.name}={new_state}"
+        interval_ms = sensor.poll_pulse()
+        if interval_ms is not None:
+            message = f"{sensor.name}={interval_ms}"
             print(message)
             if ble is not None:
                 ble.send_message(message)
