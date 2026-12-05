@@ -4,8 +4,9 @@ import bluetooth
 import time
 from micropython import const
 
-DEVICE_NAME = "BiciESP32"
+DEVICE_NAME = "smart-bike"
 ADVERTISE_REFRESH_MS = 5_000
+CONNECTION_WINDOW_MS = 20_000
 
 SERVICE_UUID = bluetooth.UUID("12345678-1234-5678-1234-56789abcdef0")
 STATE_UUID = bluetooth.UUID("12345678-1234-5678-1234-56789abcdef1")
@@ -32,6 +33,8 @@ class BleService:
         self._state_handle: int | None = None
         self._needs_advertise = False
         self._last_advertise_ms = 0
+        self._window_deadline_ms = 0
+        self._advertising_stopped = False
 
     def start(self) -> None:
         """Turns on BLE, registers the service, and starts advertising."""
@@ -43,6 +46,8 @@ class BleService:
         handles = self._ble.gatts_register_services(((SERVICE_UUID, ((STATE_UUID, _FLAG_READ | _FLAG_NOTIFY),)),))
         self._state_handle = handles[0][0]
         self._ble.irq(self._on_event)
+        self._window_deadline_ms = time.ticks_add(time.ticks_ms(), CONNECTION_WINDOW_MS)
+        self._advertising_stopped = False
         self._advertise()
         self._last_advertise_ms = time.ticks_ms()
 
@@ -52,6 +57,8 @@ class BleService:
         self._connections.clear()
         self._state_handle = None
         self._needs_advertise = False
+        self._window_deadline_ms = 0
+        self._advertising_stopped = True
 
     def send_message(self, message: str) -> None:
         """Updates the published value and notifies connected clients.
@@ -72,8 +79,14 @@ class BleService:
                 self._connections.discard(connection)
 
     def update(self) -> None:
-        """Keeps BLE advertising active when there are no clients."""
+        """Keeps advertising only while the connection window is open."""
         if self._state_handle is None:
+            return
+
+        if not self._window_open():
+            if not self._connections and not self._advertising_stopped:
+                self._stop_advertising()
+                self._advertising_stopped = True
             return
 
         now = time.ticks_ms()
@@ -82,11 +95,22 @@ class BleService:
             self._advertise()
             self._last_advertise_ms = now
 
+    def _window_open(self) -> bool:
+        """Returns whether new clients may still connect."""
+        return time.ticks_diff(self._window_deadline_ms, time.ticks_ms()) > 0
+
     def _advertise(self) -> None:
         """Advertises the device name so a computer can find it."""
         payload = bytearray(b"\x02\x01\x06")
         payload += bytes([len(self.name) + 1, 0x09]) + self.name.encode()
         self._ble.gap_advertise(100_000, adv_data=payload)
+
+    def _stop_advertising(self) -> None:
+        """Stops advertising so no new clients can connect."""
+        try:
+            self._ble.gap_advertise(None)
+        except OSError:
+            pass
 
     def _on_event(self, event: int, data: tuple) -> None:
         """Tracks BLE client connections and disconnections."""

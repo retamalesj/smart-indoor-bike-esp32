@@ -5,7 +5,7 @@ import json
 import time
 
 from bike_metrics import BikeMetrics
-from ble_service import BleService
+from ble_service import BleService, CONNECTION_WINDOW_MS
 from mc38_sensor import Mc38Sensor
 
 ENABLE_BLE = True
@@ -25,7 +25,7 @@ if ENABLE_BLE:
         initial = metrics[sensor.name].snapshot()
         initial["sensor"] = sensor.name
         ble.send_message(json.dumps(initial))
-    print(f"BLE active: {ble.name}")
+    print(f"BLE active: {ble.name} (connection window: {CONNECTION_WINDOW_MS // 1000} s)")
 else:
     print("Bluetooth disabled")
 
