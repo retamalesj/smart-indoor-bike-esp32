@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Bike Tilt</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101418;
+      color: #f5f7fa;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.2rem;
+      padding: 1.5rem;
+      box-sizing: border-box;
+      text-align: center;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.6rem;
+      font-weight: 600;
+    }
+    #status {
+      color: #8fa3b8;
+      min-height: 1.2em;
+    }
+    #angle {
+      font-size: 4rem;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    #direction {
+      font-size: 2rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #7dd3fc;
+    }
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.8rem;
+      justify-content: center;
+    }
+    button {
+      border: 0;
+      border-radius: 0.8rem;
+      padding: 1rem 1.4rem;
+      font-size: 1.1rem;
+      font-weight: 600;
+      background: #2563eb;
+      color: white;
+    }
+    button:disabled {
+      background: #334155;
+      color: #94a3b8;
+    }
+    #calibrate {
+      background: #16a34a;
+    }
+    #calibrate:disabled {
+      background: #334155;
+    }
+    .hint {
+      max-width: 20rem;
+      color: #94a3b8;
+      font-size: 0.95rem;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <h1>Bike Tilt</h1>
+  <div id="status">Connecting...</div>
+  <div><span id="angle">--</span>°</div>
+  <div id="direction">CENTER</div>
+  <div class="buttons">
+    <button id="enable">Enable sensors</button>
+    <button id="calibrate" disabled>Calibrate center</button>
+  </div>
+  <p class="hint">Hold the phone upright. Tap <strong>Calibrate center</strong> with the phone level, then tilt it left or right.</p>
+
+  <script>
+    const DEADZONE_DEG = 8;
+    const SEND_INTERVAL_MS = 50;
+
+    const statusEl = document.getElementById("status");
+    const angleEl = document.getElementById("angle");
+    const directionEl = document.getElementById("direction");
+    const enableEl = document.getElementById("enable");
+    const calibrateEl = document.getElementById("calibrate");
+
+    let socket = null;
+    let latestGamma = null;
+    let baseline = null;
+    let sensorsEnabled = false;
+
+    function connect() {
+      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${scheme}//${location.host}/ws`);
+      socket.addEventListener("open", () => {
+        statusEl.textContent = "Connected";
+      });
+      socket.addEventListener("close", () => {
+        statusEl.textContent = "Disconnected. Reconnecting...";
+        setTimeout(connect, 1000);
+      });
+      socket.addEventListener("error", () => socket.close());
+    }
+
+    function sendTilt() {
+      if (latestGamma === null) {
+        return;
+      }
+      const delta = baseline === null ? null : latestGamma - baseline;
+      let direction = "center";
+      if (delta !== null) {
+        if (delta < -DEADZONE_DEG) {
+          direction = "left";
+        } else if (delta > DEADZONE_DEG) {
+          direction = "right";
+        }
+      }
+
+      angleEl.textContent = latestGamma.toFixed(1);
+      directionEl.textContent = direction.toUpperCase();
+
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          gamma: latestGamma,
+          baseline: baseline,
+          delta: delta,
+          direction: direction,
+          calibrated: baseline !== null
+        }));
+      }
+    }
+
+    function onOrientation(event) {
+      if (event.gamma === null || event.gamma === undefined) {
+        return;
+      }
+      latestGamma = event.gamma;
+      sendTilt();
+    }
+
+    async function enableSensors() {
+      if (!window.isSecureContext) {
+        statusEl.textContent = "Sensors need HTTPS. Open the HTTPS address.";
+        return;
+      }
+      if (typeof DeviceOrientationEvent === "undefined") {
+        statusEl.textContent = "Orientation sensors are not available.";
+        return;
+      }
+      if (typeof DeviceOrientationEvent.requestPermission === "function") {
+        const permission = await DeviceOrientationEvent.requestPermission();
+        if (permission !== "granted") {
+          statusEl.textContent = "Sensor permission denied.";
+          return;
+        }
+      }
+      window.addEventListener("deviceorientation", onOrientation, true);
+      sensorsEnabled = true;
+      enableEl.disabled = true;
+      calibrateEl.disabled = false;
+      statusEl.textContent = "Sensors enabled";
+    }
+
+    function calibrate() {
+      if (latestGamma === null) {
+        statusEl.textContent = "No sensor reading yet.";
+        return;
+      }
+      baseline = latestGamma;
+      statusEl.textContent = "Center calibrated";
+      sendTilt();
+    }
+
+    enableEl.addEventListener("click", enableSensors);
+    calibrateEl.addEventListener("click", calibrate);
+    setInterval(sendTilt, SEND_INTERVAL_MS);
+    connect();
+  </script>
+</body>
+</html>
