@@ -1,14 +1,18 @@
-# Coordinates the sensors and sends their data over Bluetooth BLE.
-# Also copy mc38_sensor.py and ble_service.py to the ESP32.
+# Coordinates sensors and sends their metrics over Bluetooth BLE.
+# Also copy mc38_sensor.py, bike_metrics.py, and ble_service.py to the ESP32.
 
+import json
 import time
 
+from bike_metrics import BikeMetrics
 from ble_service import BleService
 from mc38_sensor import Mc38Sensor
 
 ENABLE_BLE = True
+RADIUS_M = 0.075
 
 sensors = [Mc38Sensor(pin=18, name="mc38", pulse_level=0)]
+metrics = {sensor.name: BikeMetrics(radius_m=RADIUS_M) for sensor in sensors}
 
 for sensor in sensors:
     sensor.start()
@@ -18,16 +22,20 @@ if ENABLE_BLE:
     ble = BleService()
     ble.start()
     for sensor in sensors:
-        ble.send_message(f"{sensor.name}=0")
-    print(f"BLE activo: {ble.name}")
+        initial = metrics[sensor.name].snapshot()
+        initial["sensor"] = sensor.name
+        ble.send_message(json.dumps(initial))
+    print(f"BLE active: {ble.name}")
 else:
-    print("Bluetooth desactivado")
+    print("Bluetooth disabled")
 
 while True:
     for sensor in sensors:
-        interval_ms = sensor.poll_pulse()
-        if interval_ms is not None:
-            message = f"{sensor.name}={interval_ms}"
+        interval_us = sensor.poll_pulse()
+        if interval_us is not None:
+            reading = metrics[sensor.name].add_pulse(interval_us if interval_us > 0 else None)
+            reading["sensor"] = sensor.name
+            message = json.dumps(reading)
             print(message)
             if ble is not None:
                 ble.send_message(message)
