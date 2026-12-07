@@ -79,7 +79,7 @@ async def index(_request: web.Request) -> web.FileResponse:
 
 
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
-    """Receives tilt updates and prints direction changes."""
+    """Receives steering updates and prints direction changes."""
     ws = web.WebSocketResponse(heartbeat=30)
     await ws.prepare(request)
     print(f"Phone connected: {request.remote}", flush=True)
@@ -92,9 +92,15 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
         if payload is None:
             continue
         direction = payload.get("direction")
-        gamma = payload.get("gamma")
+        steering_angle = payload.get("steering_angle")
         if direction != last_direction:
-            print(f"Tilt: {direction} (gamma={gamma})", flush=True)
+            if isinstance(steering_angle, (int, float)):
+                print(
+                    f"Steering: {direction} (angle={steering_angle:.1f}°)",
+                    flush=True,
+                )
+            else:
+                print(f"Steering: {direction}", flush=True)
             last_direction = direction
 
     print(f"Phone disconnected: {request.remote}", flush=True)

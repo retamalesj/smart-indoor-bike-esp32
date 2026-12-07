@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>Bike Tilt</title>
+  <title>Bike Steering</title>
   <style>
     :root {
       color-scheme: dark;
@@ -77,15 +77,15 @@
   </style>
 </head>
 <body>
-  <h1>Bike Tilt</h1>
+  <h1>Bike Steering</h1>
   <div id="status">Connecting...</div>
   <div><span id="angle">--</span>°</div>
   <div id="direction">CENTER</div>
   <div class="buttons">
     <button id="enable">Enable sensors</button>
-    <button id="calibrate" disabled>Calibrate center</button>
+    <button id="calibrate" disabled>Calibrate straight</button>
   </div>
-  <p class="hint">Hold the phone upright. Tap <strong>Calibrate center</strong> with the phone level, then tilt it left or right.</p>
+  <p class="hint">Keep the phone fixed to the handlebars. Point the wheel straight and tap <strong>Calibrate straight</strong>, then turn left or right.</p>
 
   <script>
     const DEADZONE_DEG = 8;
@@ -98,9 +98,40 @@
     const calibrateEl = document.getElementById("calibrate");
 
     let socket = null;
-    let latestGamma = null;
+    let latestOrientation = null;
     let baseline = null;
-    let sensorsEnabled = false;
+
+    function multiplyQuaternions(a, b) {
+      return [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+      ];
+    }
+
+    function orientationQuaternion(event) {
+      if (![event.alpha, event.beta, event.gamma].every(Number.isFinite)) {
+        return null;
+      }
+
+      const radians = Math.PI / 180;
+      const alpha = event.alpha * radians / 2;
+      const beta = event.beta * radians / 2;
+      const gamma = event.gamma * radians / 2;
+      const qz = [0, 0, Math.sin(alpha), Math.cos(alpha)];
+      const qx = [Math.sin(beta), 0, 0, Math.cos(beta)];
+      const qy = [0, Math.sin(gamma), 0, Math.cos(gamma)];
+      return multiplyQuaternions(multiplyQuaternions(qz, qx), qy);
+    }
+
+    function relativeSteeringAngle(current, reference) {
+      const inverseReference = [-reference[0], -reference[1], -reference[2], reference[3]];
+      const relative = multiplyQuaternions(current, inverseReference);
+      // Positive yaw is counterclockwise when viewed from above (a left turn).
+      const angle = 2 * Math.atan2(relative[2], relative[3]) * 180 / Math.PI;
+      return ((angle + 180) % 360 + 360) % 360 - 180;
+    }
 
     function connect() {
       const scheme = location.protocol === "https:" ? "wss:" : "ws:";
@@ -116,27 +147,27 @@
     }
 
     function sendTilt() {
-      if (latestGamma === null) {
+      if (latestOrientation === null) {
         return;
       }
-      const delta = baseline === null ? null : latestGamma - baseline;
+      const steeringAngle = baseline === null
+        ? null
+        : relativeSteeringAngle(latestOrientation, baseline);
       let direction = "center";
-      if (delta !== null) {
-        if (delta < -DEADZONE_DEG) {
+      if (steeringAngle !== null) {
+        if (steeringAngle > DEADZONE_DEG) {
           direction = "left";
-        } else if (delta > DEADZONE_DEG) {
+        } else if (steeringAngle < -DEADZONE_DEG) {
           direction = "right";
         }
       }
 
-      angleEl.textContent = latestGamma.toFixed(1);
+      angleEl.textContent = steeringAngle === null ? "--" : steeringAngle.toFixed(1);
       directionEl.textContent = direction.toUpperCase();
 
       if (socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({
-          gamma: latestGamma,
-          baseline: baseline,
-          delta: delta,
+          steering_angle: steeringAngle,
           direction: direction,
           calibrated: baseline !== null
         }));
@@ -144,10 +175,11 @@
     }
 
     function onOrientation(event) {
-      if (event.gamma === null || event.gamma === undefined) {
+      const orientation = orientationQuaternion(event);
+      if (orientation === null) {
         return;
       }
-      latestGamma = event.gamma;
+      latestOrientation = orientation;
       sendTilt();
     }
 
@@ -168,19 +200,18 @@
         }
       }
       window.addEventListener("deviceorientation", onOrientation, true);
-      sensorsEnabled = true;
       enableEl.disabled = true;
       calibrateEl.disabled = false;
-      statusEl.textContent = "Sensors enabled";
+      statusEl.textContent = "Sensors enabled. Point the wheel straight to calibrate.";
     }
 
     function calibrate() {
-      if (latestGamma === null) {
+      if (latestOrientation === null) {
         statusEl.textContent = "No sensor reading yet.";
         return;
       }
-      baseline = latestGamma;
-      statusEl.textContent = "Center calibrated";
+      baseline = [...latestOrientation];
+      statusEl.textContent = "Straight-ahead position calibrated";
       sendTilt();
     }
 
